@@ -1172,6 +1172,37 @@ _out:							\
 		_ret;					\
 	})
 
+/* BPF program asks to bypass CAP_NET_BIND_SERVICE in bind. */
+#define BPF_RET_BIND_NO_CAP_NET_BIND_SERVICE			(1 << 0)
+
+/* Like BPF_PROG_RUN_ARRAY, but bit 0 of each program's return value is the
+ * verdict and the higher bits are OR'ed together into *ret_flags.
+ */
+#define BPF_PROG_RUN_ARRAY_FLAGS(array, ctx, func, ret_flags)	\
+	({						\
+		struct bpf_prog_array_item *_item;	\
+		struct bpf_prog *_prog;			\
+		struct bpf_prog_array *_array;		\
+		u32 _ret = 1;				\
+		u32 func_ret;				\
+		migrate_disable();			\
+		rcu_read_lock();			\
+		_array = rcu_dereference(array);	\
+		_item = &_array->items[0];		\
+		while ((_prog = READ_ONCE(_item->prog))) {		\
+			if (unlikely(bpf_cgroup_storage_set(_item->cgroup_storage)))	\
+				break;			\
+			func_ret = func(_prog, ctx);	\
+			bpf_cgroup_storage_unset();	\
+			_ret &= (func_ret & 1);		\
+			*(ret_flags) |= (func_ret >> 1);	\
+			_item++;			\
+		}					\
+		rcu_read_unlock();			\
+		migrate_enable();			\
+		_ret;					\
+	 })
+
 #define BPF_PROG_RUN_ARRAY(array, ctx, func)		\
 	__BPF_PROG_RUN_ARRAY(array, ctx, func, false, true)
 
